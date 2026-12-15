@@ -44,6 +44,10 @@ jobs:
       - run: docker compose -f compose.local.yml up -d --build --wait --wait-timeout 180
       - name: Check site, API protection and session lifecycle
         run: python3 scripts/check_local_stack.py
+      - name: Verify acceptance scenarios and database state
+        run: python3 scripts/acceptance.py --project rhythm-local
+      - name: Verify backup rotation, rollback and restore
+        run: bash scripts/check_backup.sh
       - name: Show logs on failure
         if: failure()
         run: docker compose -f compose.local.yml logs --tail=80

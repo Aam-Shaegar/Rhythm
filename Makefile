@@ -78,12 +78,7 @@ vapid:
 	@npx -y web-push generate-vapid-keys
 
 backup-restore:
-	@if [ -z "$(file)" ]; then \
-		echo "Error: file is required. Usage: make backup-restore file=<archive.sql.gz>"; \
-		exit 1; \
-	fi; \
-	echo "Restoring $(file) into postgres (database: $(POSTGRES_NAME))..."; \
-	gunzip -c "$(file)" | docker compose exec -T postgres psql -U "$(POSTGRES_USER)" -d "$(POSTGRES_NAME)"
+	@sh deploy/backup/restore.sh "$$file"
 
 test-verbose:
 	@go test ./internal/... -v -count=1

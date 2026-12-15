@@ -279,7 +279,8 @@ function TaskModal({
       const payload: Record<string, unknown> = {
         title: title.trim(),
         importance, estimated_minutes: Number(minutes),
-        description: desc.trim() ? desc.trim() : null,
+        // PATCH treats null as an omitted field. An empty string clears the text.
+        description: initial ? desc.trim() : desc.trim() || null,
         due_at: dueDate.toISOString(),
         recurrence_type: rec || null,
         recurrence_end: recEndIso,

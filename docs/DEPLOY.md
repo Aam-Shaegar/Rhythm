@@ -65,10 +65,13 @@ git add build/rhytm build/rhytm.sha256
 **Первый переход со старой версии, где `.env` был tracked:** `git pull` может удалить файл с диска. До обновления сохраните оба `.env` вне каталога checkout с правами 600; после pull восстановите серверные значения. Не заменяйте их шаблоном. В новых версиях `.env` игнорируется.
 
 ```bash
-# Из каталога проекта; архив хранить вне checkout.
+# Выполните блок в отдельной оболочке Bash из каталога проекта.
+set -e
+archive=$(mktemp ../rhythm-before-update.XXXXXX)
 docker compose exec -T postgres sh -c \
-  'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip > ../rhythm-before-update.sql.gz
-gzip -t ../rhythm-before-update.sql.gz
+  'pg_dump -Z gzip -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$archive"
+gzip -t "$archive"
+mv "$archive" "$archive.sql.gz"
 
 git pull --ff-only
 sha256sum -c build/rhytm.sha256
@@ -85,15 +88,35 @@ curl -fsS https://rhythm.example.com/healthz
 
 ## Резервные копии и восстановление
 
-Сервис `backup` сохраняет архивы в volume `backup_data`; срок хранения задаётся `BACKUP_RETENTION_DAYS` (по умолчанию 7). Переносите копии за пределы сервера и периодически проверяйте восстановление в отдельной БД.
+Сервис `backup` запускает `pg_dump` при старте и раз в сутки. PostgreSQL 16 записывает сжатый SQL во временный файл в томе `backup_data`. После успешного завершения и проверки gzip файл получает имя `rhytm-…sql.gz`. При ошибке сервис сохраняет предыдущие копии и через час повторяет попытку. `BACKUP_RETENTION_DAYS` задаёт число последних архивов, по умолчанию 7. Внеплановая копия тоже участвует в ротации.
+
+После обновления скрипта перезапустите сервис командой `docker compose restart backup`. Проверьте журнал и скопируйте выбранный архив за пределы сервера.
 
 ```bash
+docker compose logs --tail 10 backup
 docker compose exec backup ls -lh /backups
-# Получить конкретный архив:
-docker cp "$(docker compose ps -q backup)":/backups/<archive.sql.gz> ./
+# Подставьте имя из списка.
+archive=rhytm-YYYYMMDDTHHMMSSZ-XXXXXX.sql.gz
+docker compose cp "backup:/backups/$archive" "../$archive"
+gzip -t "../$archive"
 ```
 
-`make backup-restore file=<archive.sql.gz>` загружает архив в настроенную БД. Это изменяет данные: выполняйте только при осознанном восстановлении, с остановленной записью и отдельной актуальной копией.
+### Проверка восстановления
+
+Для воспроизводимой проверки из корня проекта запустите `bash scripts/check_backup.sh`. Нужны Docker Compose v2, Bash, Make и gzip. Скрипт создаёт временный проект со своей БД, применяет миграции, сохраняет связанные записи пользователя, задачи, события и напоминания, затем сравнивает их с восстановленными. Ожидаемые ошибки в журнале относятся к проверкам недоступной БД, повреждения архива и отката SQL. Успешный прогон заканчивается тремя строками `PASS` и кодом 0.
+
+### Восстановление выбранного архива
+
+Создайте пустую БД с уникальным именем на экземпляре PostgreSQL с нужными ролями. В примере используется пользователь из серверного `.env`. Понадобится место в каталоге временных файлов хоста под распакованный SQL.
+
+```bash
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" rhythm_restored'
+make backup-restore file="../$archive" RESTORE_DB=rhythm_restored
+docker compose exec -T postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d rhythm_restored -c "SELECT count(*) FROM tasks"'
+```
+
+Сверьте число записей и содержимое контрольных задач с исходными данными. При загрузке скрипт проверяет целостность gzip и наличие завершающей строки `pg_dump`. SQL выполняется в одной транзакции с откатом при ошибке. Если опустить `RESTORE_DB`, команда изменит БД из `POSTGRES_NAME`. Перед переключением приложения на восстановленную БД остановите запись и сохраните отдельную актуальную копию.
 
 ## Откат и ограничения
 

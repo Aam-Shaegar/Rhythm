@@ -422,7 +422,8 @@ function EventModal({
     try {
       const payload = {
         title: title.trim(),
-        description: desc.trim() ? desc.trim() : null,
+        // PATCH treats null as an omitted field. An empty string clears the text.
+        description: initial ? desc.trim() : desc.trim() || null,
         start_at: s.toISOString(),
         end_at: e.toISOString(),
       };
